@@ -898,8 +898,8 @@ def test_htmlprocessing():
 
     # paywalls
     my_html = '<html><body><main><p>1</p><p id="premium">2</p><p>3</p></main></body></html>'
-    assert extract(my_html, config=ZERO_CONFIG, fast=True) == '1\n3'
-    assert extract(my_html, config=ZERO_CONFIG, fast=False) == '1\n3'
+    assert extract(my_html, config=ZERO_CONFIG, fast=True) == '1\n\n3'
+    assert extract(my_html, config=ZERO_CONFIG, fast=False) == '1\n\n3'
     # test tail of node deleted if set as text
     node = etree.fromstring("<div><p></p>tail</div>")[0]
     trafilatura.htmlprocessing.process_node(node, options)
@@ -1407,7 +1407,7 @@ def test_list_processing():
     # basic lists
     my_doc = "<html><body><article><p>P 1</p><ul><li>Item 1</li><li>Item 2</li></ul><p>P 2</p></article></body></html>"
     my_result = extract(my_doc, fast=True, output_format='txt', config=ZERO_CONFIG)
-    assert my_result == "P 1\n- Item 1\n- Item 2\nP 2"
+    assert my_result == "P 1\n\n- Item 1\n- Item 2\n\nP 2"
     # malformed lists (common error)
     result = etree.tostring(handle_lists(etree.fromstring('<list>Description of the list:<item>List item 1</item><item>List item 2</item><item>List item 3</item></list>'), options))
     assert result.count(b'List item') == 3
@@ -1571,6 +1571,64 @@ def test_mixed_content_extraction():
     expected = "Text here"
     result = extract(html_content, fast=False, config=ZERO_CONFIG)
     assert result.strip() == expected, "Mixed content extraction failed"
+
+
+def test_paragraph_break_preservation():
+    """Paragraph breaks survive as \\n\\n in plain-text and JSON output by default.
+
+    Regression test: before the fix, sanitize() collapsed consecutive newlines
+    because the \\u2424 sentinel was only emitted for markdown output, so
+    pre-training data lost paragraph structure in txt/json pipelines. The
+    preserve_paragraph_breaks flag defaults to True; set it False to get the
+    legacy single-newline behavior.
+    """
+    import json as _json
+
+    html_doc = (
+        "<html><body><article>"
+        "<h1>Title</h1>"
+        "<p>First paragraph.</p>"
+        "<p>Second paragraph.</p>"
+        "<p>Third paragraph.</p>"
+        "</article></body></html>"
+    )
+
+    # -- flag default (True): paragraph breaks preserved --
+    txt = extract(html_doc, output_format='txt', config=ZERO_CONFIG)
+    assert txt == "Title\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+
+    md = extract(html_doc, output_format='markdown', config=ZERO_CONFIG)
+    assert md == "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+
+    js = _json.loads(extract(html_doc, output_format='json', config=ZERO_CONFIG))
+    assert js['text'] == "Title\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
+
+    # line breaks (<br/>) stay single \n, not paragraph breaks
+    br_doc = "<html><body><main><div>1.<br/>2.<br/>3.<br/></div></main></body></html>"
+    assert '1.\n2.\n3.' in extract(br_doc, fast=True, config=ZERO_CONFIG)
+
+    # list items stay single-newline inside the list; blank line before/after the list
+    list_doc = (
+        "<html><body><article>"
+        "<p>Before.</p><ul><li>A</li><li>B</li></ul><p>After.</p>"
+        "</article></body></html>"
+    )
+    assert extract(list_doc, fast=True, output_format='txt', config=ZERO_CONFIG) == \
+        "Before.\n\n- A\n- B\n\nAfter."
+
+    # -- flag off: legacy collapsed behavior still available --
+    txt_legacy = extract(html_doc, output_format='txt',
+                         preserve_paragraph_breaks=False, config=ZERO_CONFIG)
+    assert txt_legacy == "Title\nFirst paragraph.\nSecond paragraph.\nThird paragraph."
+
+    js_legacy = _json.loads(extract(html_doc, output_format='json',
+                                    preserve_paragraph_breaks=False, config=ZERO_CONFIG))
+    assert js_legacy['text'] == "Title\nFirst paragraph.\nSecond paragraph.\nThird paragraph."
+
+    # markdown is unaffected by the flag (its own \n\n formatting still applies)
+    md_legacy = extract(html_doc, output_format='markdown',
+                        preserve_paragraph_breaks=False, config=ZERO_CONFIG)
+    assert md_legacy == "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph."
 
 
 def test_nonstd_html_entities():

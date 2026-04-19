@@ -113,7 +113,8 @@ def strip_double_tags(tree: _Element) -> _Element:
     return tree
 
 
-def build_json_output(docmeta: Document, with_metadata: bool = True) -> str:
+def build_json_output(docmeta: Document, with_metadata: bool = True,
+                      preserve_paragraph_breaks: bool = True) -> str:
     '''Build JSON output based on extracted information'''
     if with_metadata:
         outputdict = {slot: getattr(docmeta, slot, None) for slot in docmeta.__slots__}
@@ -123,14 +124,17 @@ def build_json_output(docmeta: Document, with_metadata: bool = True) -> str:
             'excerpt': outputdict.pop('description'),
             'categories': ';'.join(outputdict.pop('categories') or []),
             'tags': ';'.join(outputdict.pop('tags') or []),
-            'text': xmltotxt(outputdict.pop('body'), include_formatting=False),
+            'text': xmltotxt(outputdict.pop('body'), include_formatting=False,
+                             preserve_paragraph_breaks=preserve_paragraph_breaks),
         })
         commentsbody = outputdict.pop('commentsbody')
     else:
-        outputdict = {'text': xmltotxt(docmeta.body, include_formatting=False)}
+        outputdict = {'text': xmltotxt(docmeta.body, include_formatting=False,
+                                       preserve_paragraph_breaks=preserve_paragraph_breaks)}
         commentsbody = docmeta.commentsbody
 
-    outputdict['comments'] = xmltotxt(commentsbody, include_formatting=False)
+    outputdict['comments'] = xmltotxt(commentsbody, include_formatting=False,
+                                      preserve_paragraph_breaks=preserve_paragraph_breaks)
 
     return json_dumps(outputdict, ensure_ascii=False)
 
@@ -305,7 +309,8 @@ def replace_element_text(element: _Element, include_formatting: bool) -> str:
     return elem_text
 
 
-def process_element(element: _Element, returnlist: List[str], include_formatting: bool) -> None:
+def process_element(element: _Element, returnlist: List[str], include_formatting: bool,
+                    preserve_paragraph_breaks: bool = True) -> None:
     "Recursively convert a LXML element and its children to a flattened string representation."
     if element.tag == 'cell' and element.getprevious() is None:
         returnlist.append('| ')
@@ -320,7 +325,7 @@ def process_element(element: _Element, returnlist: List[str], include_formatting
         returnlist.append(element.tail.strip())
 
     for child in element:
-        process_element(child, returnlist, include_formatting)
+        process_element(child, returnlist, include_formatting, preserve_paragraph_breaks)
 
     if not element.text:
         if element.tag == "graphic":
@@ -358,8 +363,13 @@ def process_element(element: _Element, returnlist: List[str], include_formatting
 
     # Common elements (Now processes end-tag logic correctly)
     if element.tag in NEWLINE_ELEMS and not element.xpath("ancestor::cell") and not is_element_in_item(element):
-        # spacing hack
-        returnlist.append("\n\u2424\n" if include_formatting and element.tag != 'row' else "\n")
+        # When preserving paragraph breaks (or in markdown mode), emit a \u2424
+        # sentinel so sanitize() keeps the blank line between paragraphs (it drops
+        # empty lines but keeps non-empty ones, and then strips the sentinel
+        # itself, yielding "\n\n"). Table rows and line breaks stay single-newline
+        # - they're not paragraph-level separators.
+        use_sentinel = (include_formatting or preserve_paragraph_breaks) and element.tag not in ('row', 'lb')
+        returnlist.append("\n\u2424\n" if use_sentinel else "\n")
     elif element.tag == "cell":
         returnlist.append(" | ")
     elif element.tag not in SPECIAL_FORMATTING and not is_last_element_in_cell(element): #  and not is_in_table_cell(element)
@@ -376,23 +386,26 @@ def process_element(element: _Element, returnlist: List[str], include_formatting
         returnlist.append('\n')
 
 
-def xmltotxt(xmloutput: Optional[_Element], include_formatting: bool) -> str:
+def xmltotxt(xmloutput: Optional[_Element], include_formatting: bool,
+             preserve_paragraph_breaks: bool = True) -> str:
     "Convert to plain text format and optionally preserve formatting as markdown."
     if xmloutput is None:
         return ""
 
     returnlist: List[str] = []
 
-    process_element(xmloutput, returnlist, include_formatting)
+    process_element(xmloutput, returnlist, include_formatting, preserve_paragraph_breaks)
 
-    return unescape(sanitize("".join(returnlist), True) or "")
+    # rstrip: paragraph separators can leave a trailing sentinel that sanitize
+    # turns into a hanging "\n"; callers don't expect trailing whitespace.
+    return unescape(sanitize("".join(returnlist), True) or "").rstrip()
 
 
 def xmltocsv(document: Document, include_formatting: bool, *, delim: str = "\t", null: str = "null") -> str:
     "Convert the internal XML document representation to a CSV string."
-    # preprocessing
-    posttext = xmltotxt(document.body, include_formatting) or null
-    commentstext = xmltotxt(document.commentsbody, include_formatting) or null
+    # preprocessing - CSV cells stay single-line; paragraph breaks would force quoting
+    posttext = xmltotxt(document.body, include_formatting, preserve_paragraph_breaks=False) or null
+    commentstext = xmltotxt(document.commentsbody, include_formatting, preserve_paragraph_breaks=False) or null
 
     # output config
     output = StringIO()

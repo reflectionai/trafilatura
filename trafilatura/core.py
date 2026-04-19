@@ -64,7 +64,8 @@ def determine_returnstring(document: Document, options: Extractor) -> str:
         returnstring = xmltocsv(document, options.formatting)
     # JSON
     elif options.format == "json":
-        returnstring = build_json_output(document, options.with_metadata)
+        returnstring = build_json_output(document, options.with_metadata,
+                                         preserve_paragraph_breaks=options.preserve_paragraph_breaks)
     # HTML
     elif options.format == "html":
         returnstring = build_html_output(document, options.with_metadata)
@@ -91,10 +92,15 @@ def determine_returnstring(document: Document, options: Extractor) -> str:
             header += "---\n"
         else:
             header = ""
-        returnstring = f"{header}{xmltotxt(document.body, options.formatting)}"
+        returnstring = (
+            f"{header}"
+            f"{xmltotxt(document.body, options.formatting, options.preserve_paragraph_breaks)}"
+        )
         if document.commentsbody is not None:
-            returnstring = \
-                f"{returnstring}\n{xmltotxt(document.commentsbody, options.formatting)}".strip()
+            returnstring = (
+                f"{returnstring}\n"
+                f"{xmltotxt(document.commentsbody, options.formatting, options.preserve_paragraph_breaks)}"
+            ).strip()
     # normalize Unicode format (defaults to NFC)
     return normalize_unicode(returnstring)
 
@@ -151,6 +157,7 @@ def bare_extraction(
     author_blacklist: Optional[Set[str]] = None,
     as_dict: bool = False,
     prune_xpath: Optional[Any] = None,
+    preserve_paragraph_breaks: bool = True,
     config: Any = DEFAULT_CONFIG,
     options: Optional[Extractor] = None,
 ) -> Optional[Union[Document, Dict[str, Any]]]:
@@ -207,6 +214,7 @@ def bare_extraction(
             recall=favor_recall,
             comments=include_comments,
             formatting=include_formatting,
+            preserve_paragraph_breaks=preserve_paragraph_breaks,
             links=include_links,
             images=include_images,
             tables=include_tables,
@@ -336,9 +344,9 @@ def bare_extraction(
 
     # special case: python variables
     if options.format == "python":
-        document.text = xmltotxt(postbody, options.formatting)
+        document.text = xmltotxt(postbody, options.formatting, options.preserve_paragraph_breaks)
         if options.comments:
-            document.comments = xmltotxt(commentsbody, options.formatting)
+            document.comments = xmltotxt(commentsbody, options.formatting, options.preserve_paragraph_breaks)
             document.commentsbody = commentsbody
         document.raw_text = document.text
     else:
@@ -373,6 +381,7 @@ def extract(
     author_blacklist: Optional[Set[str]] = None,
     settingsfile: Optional[str] = None,
     prune_xpath: Optional[Any] = None,
+    preserve_paragraph_breaks: bool = True,
     config: Any = DEFAULT_CONFIG,
     options: Optional[Extractor] = None,
 ) -> Optional[str]:
@@ -439,6 +448,7 @@ def extract(
         author_blacklist=author_blacklist,
         settingsfile=settingsfile,
         prune_xpath=prune_xpath,
+        preserve_paragraph_breaks=preserve_paragraph_breaks,
         config=config,
         options=options)
     return document.text if document is not None else None
@@ -465,6 +475,7 @@ def extract_with_metadata(
     author_blacklist: Optional[Set[str]] = None,
     settingsfile: Optional[str] = None,
     prune_xpath: Optional[Any] = None,
+    preserve_paragraph_breaks: bool = True,
     config: Any = DEFAULT_CONFIG,
     options: Optional[Extractor] = None,
 ) -> Optional[Document]:
@@ -526,6 +537,7 @@ def extract_with_metadata(
         author_blacklist=author_blacklist,
         settingsfile=settingsfile,
         prune_xpath=prune_xpath,
+        preserve_paragraph_breaks=preserve_paragraph_breaks,
         config=config,
         options=options)
 
@@ -575,6 +587,7 @@ def _internal_extraction(
         author_blacklist: Optional[Set[str]] = None,
         settingsfile: Optional[str] = None,
         prune_xpath: Optional[Any] = None,
+        preserve_paragraph_breaks: bool = True,
         config: Any = DEFAULT_CONFIG,
         options: Optional[Extractor] = None,
 ) -> Optional[Document]:
@@ -591,6 +604,7 @@ def _internal_extraction(
             recall=favor_recall,
             comments=include_comments,
             formatting=include_formatting,
+            preserve_paragraph_breaks=preserve_paragraph_breaks,
             links=include_links,
             images=include_images,
             tables=include_tables,
